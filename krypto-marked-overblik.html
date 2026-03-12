@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Krypto Marked Overblik</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f4f4;
+      color: #333;
+      margin: 0;
+    }
+
+    header {
+      background: #007bff;
+      color: #fff;
+      text-align: center;
+      padding: 1em;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 2em;
+    }
+
+    .crypto-container {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1em;
+    }
+
+    .crypto-card {
+      background: #fff;
+      padding: 1em;
+      border-radius: 8px;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+      flex: 1 1 260px;
+      min-width: 240px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.75em;
+    }
+
+    .card-header h2 {
+      margin: 0;
+    }
+
+    .change-badge {
+      font-size: 0.9rem;
+      font-weight: 700;
+      padding: 0.35em 0.6em;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .change-up {
+      color: #0f6f2e;
+      background: #e9f8ee;
+      border-color: #a9e0b8;
+    }
+
+    .change-down {
+      color: #9f2020;
+      background: #fdeeee;
+      border-color: #f2b2b2;
+    }
+
+    .change-flat {
+      color: #444;
+      background: #efefef;
+      border-color: #d4d4d4;
+    }
+
+    canvas {
+      max-width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <header><h1>Krypto Marked Overblik</h1></header>
+
+  <div class="container">
+    <div class="crypto-container">
+      <div class="crypto-card">
+        <div class="card-header">
+          <h2>SOL</h2>
+          <span id="solChange" class="change-badge change-flat">24t: --</span>
+        </div>
+        <canvas id="solChart"></canvas>
+      </div>
+
+      <div class="crypto-card">
+        <div class="card-header">
+          <h2>ETH</h2>
+          <span id="ethChange" class="change-badge change-flat">24t: --</span>
+        </div>
+        <canvas id="ethChart"></canvas>
+      </div>
+
+      <div class="crypto-card">
+        <div class="card-header">
+          <h2>SUI</h2>
+          <span id="suiChange" class="change-badge change-flat">24t: --</span>
+        </div>
+        <canvas id="suiChart"></canvas>
+      </div>
+
+      <div class="crypto-card">
+        <div class="card-header">
+          <h2>BTC</h2>
+          <span id="btcChange" class="change-badge change-flat">24t: --</span>
+        </div>
+        <canvas id="btcChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+    const COINS = [
+      { id: "solana", symbol: "SOL", canvasId: "solChart", badgeId: "solChange" },
+      { id: "ethereum", symbol: "ETH", canvasId: "ethChart", badgeId: "ethChange" },
+      { id: "sui", symbol: "SUI", canvasId: "suiChart", badgeId: "suiChange" },
+      { id: "bitcoin", symbol: "BTC", canvasId: "btcChart", badgeId: "btcChange" }
+    ];
+
+    const charts = {};
+
+    async function fetchCoinHistory(coinId) {
+      const url = `https://api.coingecko.com/api/v3/coins/${coinId}/market_chart?vs_currency=usd&days=1&interval=hourly`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`API fejl for ${coinId}: ${response.status}`);
+      const data = await response.json();
+
+      return data.prices.map(([ts, price]) => ({
+        label: new Date(ts).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" }),
+        price
+      }));
+    }
+
+    async function fetch24hChanges() {
+      const ids = COINS.map((coin) => coin.id).join(",");
+      const url = `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${ids}&price_change_percentage=24h`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`API fejl for markedsdata: ${response.status}`);
+      const data = await response.json();
+
+      return new Map(data.map((coin) => [coin.id, coin.price_change_percentage_24h]));
+    }
+
+    function updateBadge(badgeId, percent) {
+      const badge = document.getElementById(badgeId);
+      if (!badge) return;
+
+      if (typeof percent !== "number" || Number.isNaN(percent)) {
+        badge.className = "change-badge change-flat";
+        badge.textContent = "24t: --";
+        return;
+      }
+
+      const sign = percent > 0 ? "+" : "";
+      badge.textContent = `24t: ${sign}${percent.toFixed(2)}%`;
+
+      if (percent > 0) {
+        badge.className = "change-badge change-up";
+      } else if (percent < 0) {
+        badge.className = "change-badge change-down";
+      } else {
+        badge.className = "change-badge change-flat";
+      }
+    }
+
+    function upsertChart(canvasId, symbol, points) {
+      const labels = points.map((p) => p.label);
+      const prices = points.map((p) => p.price);
+
+      if (charts[canvasId]) {
+        charts[canvasId].data.labels = labels;
+        charts[canvasId].data.datasets[0].data = prices;
+        charts[canvasId].update();
+        return;
+      }
+
+      charts[canvasId] = new Chart(document.getElementById(canvasId), {
+        type: "line",
+        data: {
+          labels,
+          datasets: [{
+            label: `${symbol} (USD)`,
+            data: prices,
+            borderColor: "rgba(75, 192, 192, 1)",
+            pointRadius: 0,
+            tension: 0.25,
+            fill: false
+          }]
+        },
+        options: {
+          responsive: true,
+          scales: {
+            x: { title: { display: true, text: "Tidspunkt" } },
+            y: { title: { display: true, text: "Pris (USD)" } }
+          }
+        }
+      });
+    }
+
+    async function updateDashboard() {
+      try {
+        const changesPromise = fetch24hChanges();
+
+        await Promise.all(
+          COINS.map(async (coin) => {
+            const points = await fetchCoinHistory(coin.id);
+            upsertChart(coin.canvasId, coin.symbol, points);
+          })
+        );
+
+        const changes = await changesPromise;
+        COINS.forEach((coin) => {
+          updateBadge(coin.badgeId, changes.get(coin.id));
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    updateDashboard();
+    setInterval(updateDashboard, 60000);
+  </script>
+</body>
+</html>
